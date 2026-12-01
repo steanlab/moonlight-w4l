@@ -6,7 +6,7 @@
 
 ## 1. Как прошивка попадает в лампу
 
-1. Прошивку собирает GitHub Actions (`.github/workflows/build.yml`) при каждом коммите, меняющем файлы ламп. Задача
+1. Прошивку собирает GitHub Actions (`.github/workflows/build.yml`) при ручном запуске (вкладка Actions, «Run workflow») после того, как вы добавили секреты репозитория. Задача
    создаёт `secrets.yaml` из секретов репозитория (`WIFI_SSID`, `WIFI_PASSWORD`, необязательные `WIFI_SSID_2` и
    `WIFI_PASSWORD_2`, `API_KEY`, `OTA_PASSWORD`, `FLORA_MAC`) и собирает обе лампы.
 2. Каждая лампа даёт один артефакт, `yeelight-w4l-1-firmware` и `yeelight-w4l-2-firmware`, в нём два файла:

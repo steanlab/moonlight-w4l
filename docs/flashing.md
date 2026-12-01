@@ -5,7 +5,7 @@ How a lamp gets this firmware, how it is updated afterwards and how it is brough
 
 ## 1. How the firmware reaches the lamp
 
-1. The firmware is built by GitHub Actions (`.github/workflows/build.yml`) on every push that changes the lamp files.
+1. The firmware is built by GitHub Actions (`.github/workflows/build.yml`) when you start it by hand (Actions tab, "Run workflow"), after you have added your repository secrets.
    The job writes `secrets.yaml` from the repository secrets (`WIFI_SSID`, `WIFI_PASSWORD`, optional `WIFI_SSID_2` and
    `WIFI_PASSWORD_2`, `API_KEY`, `OTA_PASSWORD`, `FLORA_MAC`) and compiles both lamps.
 2. Each lamp gives one artifact, `yeelight-w4l-1-firmware` and `yeelight-w4l-2-firmware`, with two files:

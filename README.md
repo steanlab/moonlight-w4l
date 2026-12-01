@@ -14,6 +14,15 @@ board carries mains voltage: read `docs/flashing.md` first, you do it at your ow
 - `docs/flashing.md`: connecting a lamp, the wired flash, updates over the air, recovery.
 - `docs/stock-lamp.md`: reading a stock lamp (dump, eFuses) before it is flashed.
 
+## Secrets
+
+Build secrets (WiFi, API key, OTA password, sensor MAC) are never stored in the repository. On GitHub add them as
+repository secrets, for a local build copy `secrets.yaml.example` to `secrets.yaml`. The file explains every key,
+including how to make `API_KEY` (`openssl rand -base64 32`). Firmware built with your secrets contains them, so do not
+share the built `*.bin` files. Do not add real secrets to a public repository or build there: anyone signed in to
+GitHub can download the artifacts of a public repository. In your fork the workflow starts by hand (Actions tab, "Run
+workflow"). GitHub keeps Actions switched off in a new fork until you enable them on the Actions tab.
+
 ## Power-on behaviour and quick switch cycles
 
 The lamp counts how many times the power was applied in a row. The counter is reset
