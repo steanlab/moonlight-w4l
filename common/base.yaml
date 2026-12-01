@@ -1,0 +1,353 @@
+# Yeelight Smart LED Bulb W4L Multicolor (YLQPD-0011), stock model yeelink.light.colore
+# Chip: ESP32-U4WDH (single core, 4 MB embedded flash).
+# Shared part of every lamp. The per-lamp files in the repository root only set the name, the role and the packages.
+#
+# Needs secrets.yaml next to the lamp files with keys:
+#   wifi_ssid, wifi_password, api_key, ota_password, flora_mac
+#
+# Everything below comes from the dump of the stock firmware:
+#   Pins (NVS app_data.ledc_dl / app_data.ledc_rgb, reverse_voltage = 0 for both groups):
+#     white: GPIO19 (warm), GPIO21 (cold)    RGB: GPIO23 (R), GPIO26 (G), GPIO27 (B)
+#     12 bit, 5000 Hz
+#   Colour temperature range 2700..6500 K, stock table with 14 points (components/w4l_light/w4l_math.h)
+#   RGB calibration: LED chromaticities and the XYZ -> duty matrix (same file)
+#   Minimum duty: RGB 1 %, white 0 % (stock min_pwm); minimum brightness white 7 %, RGB 5 % (stock trans_manager)
+#
+# Pin order inside each group follows the order of the stock tables (warm before cold, R before G before B).
+# The test lights at the bottom of the light section let you confirm it on the real lamp, then delete them.
+
+substitutions:
+  fw_version: "1.2.0"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  project:
+    name: steanlab.moonlight-w4l
+    version: "${fw_version}"
+  includes:
+    - common/w4l_adaptive.h
+  on_boot:
+    priority: -100
+    then:
+      - script.execute: boot_logic
+      - script.execute: manual_sync
+      - script.execute:
+          id: location_apply
+          city: !lambda |-
+            const size_t i = id(location_sel).active_index().value_or(0);
+            return std::string(i > 0 && i <= (size_t) W4L_CITY_COUNT ? w4l_cities[i - 1].name : "");
+
+esp32:
+  board: esp32dev
+  variant: esp32
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      # the chip has the APP CPU disabled in eFuse (DISABLE_APP_CPU = 1)
+      CONFIG_FREERTOS_UNICORE: "y"
+      # The factory MAC in eFuse has a wrong CRC on these bulbs (stored 0x4d, calculated 0x64),
+      # ESP-IDF 5.x aborts in phy init on it. The MAC itself reads the same every time, so ignore the CRC.
+      CONFIG_ESP_MAC_IGNORE_MAC_CRC_ERROR: "y"
+      # Bench only: when the bulb is powered from a USB-UART adapter the stock firmware
+      # hit "Brownout detector was triggered" at WiFi start. Power it from its own driver
+      # or a solid 3.3 V supply; uncomment only as a last resort.
+      # CONFIG_ESP32_BROWNOUT_DET: "n"
+
+# Flush saved values (light state, switches, defaults) to flash after 3 s instead of the default minute,
+# so that the "5 quick power cycles" counter survives short power cuts.
+preferences:
+  flash_write_interval: 3s
+
+external_components:
+  - source:
+      type: local
+      path: components
+
+logger:
+
+api:
+  # Without Home Assistant nobody connects to the API: the default reboot timeout (15 min) would restart the lamp
+  # every quarter of an hour.
+  reboot_timeout: 0s
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+    on_begin:
+      - script.execute:
+          id: ev
+          msg: "OTA update started"
+  # Firmware upload from the browser: open http://<ip>/ and pick firmware.ota.bin (not factory.bin)
+  - platform: web_server
+
+wifi:
+  # two networks: the lamp joins the best one it can reach (the second one is optional, see the workflow)
+  networks:
+    - ssid: !secret wifi_ssid
+      password: !secret wifi_password
+    - ssid: !secret wifi_ssid_2
+      password: !secret wifi_password_2
+  reboot_timeout: 0s
+  power_save_mode: none
+  ap:
+    ssid: ${name}-fallback
+    password: !secret ota_password
+
+captive_portal:
+
+# Local control page without Home Assistant: http://<ip>/
+web_server:
+  port: 80
+  version: 3
+  sorting_groups:
+    - id: grp_status
+      name: "Status"
+      sorting_weight: 5
+    - id: grp_light
+      name: "Light"
+      sorting_weight: 10
+    - id: grp_modes
+      name: "Modes"
+      sorting_weight: 20
+    - id: grp_flow
+      name: "Flow"
+      sorting_weight: 25
+    - id: grp_timers
+      name: "Timers"
+      sorting_weight: 30
+    - id: grp_alarm
+      name: "Alarm"
+      sorting_weight: 40
+    - id: grp_schedule
+      name: "Schedule"
+      sorting_weight: 50
+    - id: grp_lamp
+      name: "Lamp"
+      sorting_weight: 60
+  # login for the page and for the browser firmware upload: user admin, password = OTA_PASSWORD
+  auth:
+    username: admin
+    password: !secret ota_password
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: ${timezone}
+
+sun:
+  id: sun_c
+  latitude: ${latitude}°
+  longitude: ${longitude}°
+
+output:
+  - platform: ledc
+    id: out_warm
+    pin: GPIO19
+    frequency: 5000Hz
+  - platform: ledc
+    id: out_cold
+    pin: GPIO21
+    frequency: 5000Hz
+  - platform: ledc
+    id: out_r
+    pin: GPIO23
+    frequency: 5000Hz
+  - platform: ledc
+    id: out_g
+    pin: GPIO26
+    frequency: 5000Hz
+  - platform: ledc
+    id: out_b
+    pin: GPIO27
+    frequency: 5000Hz
+
+light:
+  - platform: w4l_light
+    name: "Light"
+    web_server:
+      sorting_group_id: grp_light
+      sorting_weight: 1
+    id: lamp
+    output_id: w4l_out
+    red: out_r
+    green: out_g
+    blue: out_b
+    warm_white: out_warm
+    cold_white: out_cold
+    # gamma: 2.2               # brightness curve of the white channels
+    # min_rgb: 1%              # stock min_pwm of the RGB LEDs
+    # min_white: 0.05%         # lowest non-zero white duty (about 2 steps of the 12 bit PWM)
+    # min_brightness_white: 7% # stock daylight_min_bri of the white group: slider 1 % = 7 %
+    # min_brightness_rgb: 5%   # same for the RGB group
+    # match_luminance: false   # false: strongest LED = brightness (vivid), true: luminance follows sRGB
+    restore_mode: RESTORE_DEFAULT_ON
+    default_transition_length: 500ms   # stock trans_interval_dflt
+    on_state:
+      # every new command: disarm Adaptive on manual changes, and (leader) publish the state to the partner
+      - script.execute: light_cmd_hook
+      # keep the manual sliders and the colour preset in step with the real state of the lamp
+      - script.execute: manual_sync
+    effects:
+      - random:
+          name: "Colour flow"
+          transition_length: 4s
+          update_interval: 6s
+      - pulse:
+          name: "Breathe"
+          transition_length: 2s
+          update_interval: 2s
+      - flicker:
+          name: "Candle"
+          alpha: 95%
+          intensity: 1.5%
+      - strobe:
+          name: "Alert"
+          colors:
+            - state: true
+              brightness: 100%
+              red: 100%
+              green: 0%
+              blue: 0%
+              duration: 500ms
+            - state: false
+              duration: 500ms
+      # Yeelight style flow: set the "Flow" text entity, e.g. "0,0,1000,2,2700,100,1000,2,6500,100"
+      #   = count (0 = forever), action after the end (0 recover, 1 stay, 2 off), then tuples
+      #   duration ms, mode (1 colour RGB integer, 2 colour temperature K, 7 pause), value, brightness (1..100, -1 keep)
+      - lambda:
+          name: "Flow"
+          update_interval: 30ms
+          lambda: |-
+            static uint32_t last_call = 0, step_end = 0;
+            static int idx = -1, cycles = 0;
+            static light::LightColorValues saved;
+            const uint32_t now = millis();
+            const int n = id(flow_steps).size() / 4;
+            if (n == 0)
+              return;
+            if (idx < 0 || now - last_call > 500) {
+              idx = -1;
+              cycles = 0;
+              step_end = now;
+              saved = id(lamp).remote_values;
+            }
+            last_call = now;
+            if ((int32_t) (now - step_end) < 0)
+              return;
+            idx++;
+            if (idx >= n) {
+              idx = 0;
+              cycles++;
+              if (id(flow_count) > 0 && cycles >= id(flow_count)) {
+                idx = -1;
+                auto end = id(lamp).make_call();
+                end.set_effect("None");
+                if (id(flow_action) == 2)
+                  end.set_state(false);
+                else if (id(flow_action) == 0)
+                  end.from_light_color_values(saved);
+                end.set_transition_length(500);
+                end.perform();
+                return;
+              }
+            }
+            const int dur = std::max(50, id(flow_steps)[idx * 4]);
+            const int mode = id(flow_steps)[idx * 4 + 1];
+            const int val = id(flow_steps)[idx * 4 + 2];
+            const int bri = id(flow_steps)[idx * 4 + 3];
+            step_end = now + dur;
+            if (mode == 7)
+              return;
+            auto call = id(lamp).turn_on();
+            if (mode == 1) {
+              call.set_color_mode(light::ColorMode::RGB);
+              call.set_rgb(((val >> 16) & 255) / 255.0f, ((val >> 8) & 255) / 255.0f, (val & 255) / 255.0f);
+            } else {
+              call.set_color_mode(light::ColorMode::COLD_WARM_WHITE);
+              call.set_color_temperature(1000000.0f / std::min(6500, std::max(2700, val)));
+            }
+            if (bri > 0)
+              call.set_brightness(std::min(100, bri) / 100.0f);
+            call.set_transition_length(dur);
+            call.set_publish(false);
+            call.set_save(false);
+            call.perform();
+
+button:
+  - platform: restart
+    name: "Restart"
+    web_server:
+      sorting_group_id: grp_lamp
+      sorting_weight: 14
+
+# diagnostic values of the chip, shown in the "Diagnostic" group of the web interface
+debug:
+  update_interval: 60s
+
+sensor:
+  - platform: wifi_signal
+    name: "WiFi signal"
+    web_server:
+      sorting_group_id: grp_status
+      sorting_weight: 2
+    update_interval: 60s
+  - platform: uptime
+    name: "Uptime"
+    web_server:
+      sorting_group_id: grp_lamp
+      sorting_weight: 13
+  - platform: debug
+    free:
+      name: "Heap free"
+      unit_of_measurement: "MB"
+      accuracy_decimals: 3
+      filters:
+        - multiply: 0.000001
+      entity_category: diagnostic
+    min_free:
+      name: "Heap lowest free since boot"
+      unit_of_measurement: "MB"
+      accuracy_decimals: 3
+      filters:
+        - multiply: 0.000001
+      entity_category: diagnostic
+    block:
+      name: "Heap largest block"
+      unit_of_measurement: "MB"
+      accuracy_decimals: 3
+      filters:
+        - multiply: 0.000001
+      entity_category: diagnostic
+    fragmentation:
+      name: "Heap fragmentation"
+      entity_category: diagnostic
+    loop_time:
+      name: "Loop time"
+      entity_category: diagnostic
+    cpu_frequency:
+      name: "CPU frequency"
+      unit_of_measurement: "MHz"
+      accuracy_decimals: 0
+      filters:
+        - multiply: 0.000001
+      entity_category: diagnostic
+  # the old ESP32 has a crude on-chip sensor: only an approximate trend, not a protection
+  - platform: internal_temperature
+    id: chip_temp
+    name: "Chip temperature (approx.)"
+    entity_category: diagnostic
+    update_interval: 60s
+
+text_sensor:
+  - platform: template
+    name: "Firmware version"
+    entity_category: diagnostic
+    lambda: 'return std::string("${fw_version}");'
+    update_interval: 1h
+  - platform: wifi_info
+    ip_address:
+      name: "IP address"

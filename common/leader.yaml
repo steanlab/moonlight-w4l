@@ -1,0 +1,244 @@
+# Role: leader. Publishes its light state to the follower over UDP broadcast (encrypted with ota_password),
+# the follower copies every new command. Run Adaptive (and the Mi Flora) on the leader.
+
+globals:
+  - id: sy_seq
+    type: float
+    initial_value: "(float) (random_uint32() % 1000000)"
+  - id: sy_on
+    type: float
+    initial_value: "0"
+  - id: sy_mode
+    type: float
+    initial_value: "0"
+  - id: sy_bri
+    type: float
+    initial_value: "100"
+  - id: sy_ct
+    type: float
+    initial_value: "4000"
+  - id: sy_rgb
+    type: float
+    initial_value: "16777215"
+  - id: sy_fx
+    type: float
+    initial_value: "0"
+  - id: sy_tr
+    type: float
+    initial_value: "0"
+  - id: sy_hb
+    type: float
+    initial_value: "0"
+  # Flow settings of the leader: the follower runs the same colours at the same speed
+  # sy_flc = colour1 + 11 * colour2 + 121 * colour3 + 1331 * colour4 (each 0..10), sy_flt = step time in 0.5 s units
+  - id: sy_flc
+    type: float
+    initial_value: "0"
+  - id: sy_flt
+    type: float
+    initial_value: "4"
+  - id: sy_flb
+    type: float
+    initial_value: "100"
+  # "Identify partner": counts up with every press, the follower flashes when it rises by 1 to 5
+  - id: sy_idn
+    type: float
+    initial_value: "(float) (random_uint32() % 1000000)"
+
+script:
+  # pack the Flow editor values for the follower; with the Flow running, a changed value is a new command
+  - id: flow_share
+    then:
+      - lambda: |-
+          const float c = (float) (id(flow_c1).active_index().value_or(0) + 11 * id(flow_c2).active_index().value_or(0) +
+                                   121 * id(flow_c3).active_index().value_or(0) +
+                                   1331 * id(flow_c4).active_index().value_or(0));
+          const float t = id(flow_time).state * 2.0f;
+          const float b = id(flow_bri).state;
+          const bool changed = c != id(sy_flc) || t != id(sy_flt) || b != id(sy_flb);
+          id(sy_flc) = c;
+          id(sy_flt) = t;
+          id(sy_flb) = b;
+          if (changed && strcmp(id(lamp).get_effect_name().c_str(), "Flow") == 0) {
+            id(cmd_tr_ms) = 0;
+            id(sy_seq) += 1.0f;
+          }
+
+  - id: light_cmd_hook
+    then:
+      - script.execute: adaptive_guard
+      - script.execute: flow_share
+      - lambda: |-
+          // the fault indication is local, it is not copied to the partner
+          if (id(ind_busy)) {
+            id(cmd_tr_ms) = 0;
+            return;
+          }
+          const auto &v = id(lamp).remote_values;
+          id(sy_on) = v.is_on() ? 1.0f : 0.0f;
+          id(sy_mode) = v.get_color_mode() == light::ColorMode::RGB ? 1.0f : 0.0f;
+          id(sy_bri) = v.get_brightness() * 100.0f;
+          const float ct = v.get_color_temperature();
+          if (ct >= 150.0f && ct <= 372.0f)
+            id(sy_ct) = 1000000.0f / ct;
+          id(sy_rgb) = (float) (((int) (v.get_red() * 255.0f + 0.5f) << 16) | ((int) (v.get_green() * 255.0f + 0.5f) << 8) |
+                                (int) (v.get_blue() * 255.0f + 0.5f));
+          static const char *const fx[] = {"None", "Colour flow", "Breathe", "Candle", "Alert", "Flow"};
+          id(sy_fx) = 0.0f;
+          for (int i = 0; i < 6; i++)
+            if (strcmp(id(lamp).get_effect_name().c_str(), fx[i]) == 0)
+              id(sy_fx) = (float) i;
+          id(sy_tr) = (float) id(cmd_tr_ms);
+          id(cmd_tr_ms) = 0;
+          id(sy_seq) += 1.0f;
+
+udp:
+  id: udp_out
+
+packet_transport:
+  - platform: udp
+    id: transport_out
+    udp_id: udp_out
+    encryption: !secret ota_password
+    update_interval: 5s
+    sensors:
+      - sync_seq
+      - sync_on
+      - sync_mode
+      - sync_bri
+      - sync_ct
+      - sync_rgb
+      - sync_fx
+      - sync_tr
+      - sync_hb
+      - sync_idn
+      - sync_flc
+      - sync_flt
+      - sync_flb
+
+sensor:
+  - platform: template
+    id: sync_seq
+    name: "Sync seq"
+    internal: true
+    update_interval: 1s
+    filters:
+      - delta: 0.1
+    accuracy_decimals: 0
+    lambda: 'return id(sy_seq);'
+  - platform: template
+    id: sync_on
+    name: "Sync on"
+    internal: true
+    update_interval: 1s
+    filters:
+      - delta: 0.1
+    lambda: 'return id(sy_on);'
+  - platform: template
+    id: sync_mode
+    name: "Sync mode"
+    internal: true
+    update_interval: 1s
+    filters:
+      - delta: 0.1
+    lambda: 'return id(sy_mode);'
+  - platform: template
+    id: sync_bri
+    name: "Sync brightness"
+    internal: true
+    update_interval: 1s
+    filters:
+      - delta: 0.1
+    lambda: 'return id(sy_bri);'
+  - platform: template
+    id: sync_ct
+    name: "Sync kelvin"
+    internal: true
+    update_interval: 1s
+    filters:
+      - delta: 0.1
+    lambda: 'return id(sy_ct);'
+  - platform: template
+    id: sync_rgb
+    name: "Sync rgb"
+    internal: true
+    update_interval: 1s
+    filters:
+      - delta: 0.1
+    accuracy_decimals: 0
+    lambda: 'return id(sy_rgb);'
+  - platform: template
+    id: sync_fx
+    name: "Sync effect"
+    internal: true
+    update_interval: 1s
+    filters:
+      - delta: 0.1
+    lambda: 'return id(sy_fx);'
+  - platform: template
+    id: sync_tr
+    name: "Sync transition"
+    internal: true
+    update_interval: 1s
+    filters:
+      - delta: 0.1
+    lambda: 'return id(sy_tr);'
+  # heartbeat: changes every 5 s, so the follower can tell that the leader is alive
+  - platform: template
+    id: sync_hb
+    name: "Sync heartbeat"
+    internal: true
+    update_interval: 5s
+    accuracy_decimals: 0
+    lambda: |-
+      id(sy_hb) += 1.0f;
+      if (id(sy_hb) >= 1000000.0f)
+        id(sy_hb) = 1.0f;
+      return id(sy_hb);
+  - platform: template
+    id: sync_idn
+    name: "Sync identify"
+    internal: true
+    update_interval: 1s
+    filters:
+      - delta: 0.1
+    accuracy_decimals: 0
+    lambda: 'return id(sy_idn);'
+  - platform: template
+    id: sync_flc
+    name: "Sync flow flc"
+    internal: true
+    update_interval: 1s
+    filters:
+      - delta: 0.1
+    accuracy_decimals: 0
+    lambda: 'return id(sy_flc);'
+  - platform: template
+    id: sync_flt
+    name: "Sync flow flt"
+    internal: true
+    update_interval: 1s
+    filters:
+      - delta: 0.1
+    accuracy_decimals: 0
+    lambda: 'return id(sy_flt);'
+  - platform: template
+    id: sync_flb
+    name: "Sync flow flb"
+    internal: true
+    update_interval: 1s
+    filters:
+      - delta: 0.1
+    accuracy_decimals: 0
+    lambda: 'return id(sy_flb);'
+
+button:
+  # the other lamp flashes cyan 5 times: which lamp is which
+  - platform: template
+    name: "Identify partner"
+    web_server:
+      sorting_group_id: grp_lamp
+      sorting_weight: 12
+    icon: mdi:flash-outline
+    on_press:
+      - lambda: 'id(sy_idn) += 1.0f;'

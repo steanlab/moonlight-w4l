@@ -1,0 +1,21 @@
+# Xiaomi Mi Flora (HHCCJCY01) as the light sensor of Adaptive. Passive BLE listening, the sensor is never connected to.
+# Include it only in the lamp that is in Bluetooth range of the sensor. The MAC comes from the secret flora_mac.
+# BLE and WiFi share one radio on this single-core chip: if the lamp becomes sluggish, remove this package.
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: false
+
+xiaomi_ble:
+
+sensor:
+  - platform: xiaomi_hhccjcy01
+    mac_address: !secret flora_mac
+    illuminance:
+      name: "Flora illuminance"
+      on_value:
+        then:
+          - lambda: |-
+              id(lux_val) = x;
+              id(lux_ms) = millis();
+              id(lux_valid) = true;

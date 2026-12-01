@@ -1,0 +1,13 @@
+# Lamp 1: leader. Runs Adaptive and the Mi Flora, the other lamp copies its state.
+substitutions:
+  name: yeelight-w4l-1
+  friendly_name: Yeelight W4L 1
+  timezone: Europe/Warsaw
+  latitude: "52.2297"
+  longitude: "21.0122"
+
+packages:
+  base: !include common/base.yaml
+  features: !include common/features.yaml
+  flora: !include common/flora.yaml
+  role: !include common/leader.yaml

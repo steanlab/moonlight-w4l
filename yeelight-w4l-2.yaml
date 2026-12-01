@@ -1,0 +1,13 @@
+# Lamp 2: follower. Copies lamp 1 (leader_name), no sensor of its own.
+substitutions:
+  name: yeelight-w4l-2
+  friendly_name: Yeelight W4L 2
+  leader_name: yeelight-w4l-1
+  timezone: Europe/Warsaw
+  latitude: "52.2297"
+  longitude: "21.0122"
+
+packages:
+  base: !include common/base.yaml
+  features: !include common/features.yaml
+  role: !include common/follower.yaml
