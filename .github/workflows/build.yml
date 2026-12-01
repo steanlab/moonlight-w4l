@@ -1,1 +1,76 @@
+name: Build firmware
 
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "yeelight-w4l-*.yaml"
+      - "common/**"
+      - "components/**"
+      - ".github/workflows/build.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lamp: [yeelight-w4l-1, yeelight-w4l-2]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ESPHome
+        run: pip install esphome
+
+      - name: Create secrets.yaml from repository secrets
+        env:
+          WIFI_SSID: ${{ secrets.WIFI_SSID }}
+          WIFI_PASSWORD: ${{ secrets.WIFI_PASSWORD }}
+          WIFI_SSID_2: ${{ secrets.WIFI_SSID_2 }}
+          WIFI_PASSWORD_2: ${{ secrets.WIFI_PASSWORD_2 }}
+          API_KEY: ${{ secrets.API_KEY }}
+          OTA_PASSWORD: ${{ secrets.OTA_PASSWORD }}
+          FLORA_MAC: ${{ secrets.FLORA_MAC }}
+        run: |
+          python - <<'PY'
+          import json, os, re
+          # FLORA_MAC may stay empty (or hold anything that is not a MAC) until the sensor has a battery:
+          # a placeholder MAC never matches anything
+          mac = os.environ.get("FLORA_MAC", "").strip().upper()
+          if not re.fullmatch(r"([0-9A-F]{2}:){5}[0-9A-F]{2}", mac):
+              mac = "00:00:00:00:00:00"
+          os.environ["FLORA_MAC"] = mac
+          # the second WiFi network is optional: when a secret is empty, a placeholder network that does not exist is used
+          if not os.environ.get("WIFI_SSID_2", "").strip() or len(os.environ.get("WIFI_PASSWORD_2", "")) < 8:
+              os.environ["WIFI_SSID_2"] = "w4l-no-second-network"
+              os.environ["WIFI_PASSWORD_2"] = "w4l-no-second-network"
+          with open("secrets.yaml", "w") as f:
+              for k, e in [("wifi_ssid", "WIFI_SSID"), ("wifi_password", "WIFI_PASSWORD"),
+                           ("wifi_ssid_2", "WIFI_SSID_2"), ("wifi_password_2", "WIFI_PASSWORD_2"),
+                           ("api_key", "API_KEY"), ("ota_password", "OTA_PASSWORD"),
+                           ("flora_mac", "FLORA_MAC")]:
+                  f.write(f"{k}: {json.dumps(os.environ[e])}\n")
+          PY
+
+      - name: Compile
+        run: esphome compile ${{ matrix.lamp }}.yaml
+
+      - name: Collect binaries
+        run: |
+          echo "All .bin files produced by the build:"
+          find .esphome -type f -name '*.bin' -print
+          mkdir out
+          find .esphome -type f \( -name '*factory.bin' -o -name '*ota.bin' \) | while read -r f; do
+            cp -v "$f" "out/${{ matrix.lamp }}-$(basename "$f")"
+          done
+          ls -l out
+          test -n "$(ls -A out)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.lamp }}-firmware
+          path: out/
