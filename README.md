@@ -7,7 +7,7 @@
 ![Lamp](https://img.shields.io/badge/Yeelight-W4L%20YLQPD--0011-lightgrey)
 ![HA](https://img.shields.io/badge/Home%20Assistant-native%20API-18BCF2?logo=homeassistant&logoColor=white)
 ![Wired flash](https://img.shields.io/badge/First%20flash-wired%20(mains%20risk)-red)
-[![License](https://img.shields.io/badge/License-MIT-green)
+[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 Custom ESPHome firmware for the Yeelight Smart LED Bulb W4L Multicolor (YLQPD-0011, ESP32).
 Two lamps: `yeelight-w4l-1.yaml` (leader) and `yeelight-w4l-2.yaml` (follower).
